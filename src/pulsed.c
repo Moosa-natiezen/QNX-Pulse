@@ -214,10 +214,7 @@ typedef struct pulse_server {
     uint64_t started_cycles;
     uint64_t events_total;
     uint64_t event_count[PULSE_EVT_MAX + 1];
-    uint64_t latency_count;
-    uint64_t latency_min_ns;
-    uint64_t latency_max_ns;
-    uint64_t latency_sum_ns;
+    pulse_latency_acc_t latency; /* min/max/sum/count of reported latencies */
     uint32_t clients;
     int32_t client_pid[PULSE_CLIENT_MAX];
     pulse_event_t recent[PULSE_RECENT_MAX];
@@ -505,20 +502,12 @@ static void pulse_note_client(int32_t pid)
     g_srv.clients++; /* saturating at the tracked window is fine for a counter */
 }
 
+/* The aggregation itself is pure and host-tested (pulse_latency_note); this
+ * wrapper only binds it to the server state, so the arithmetic proven by
+ * `make test` is exactly the arithmetic the daemon runs. */
 static void pulse_note_latency(uint64_t latency_ns)
 {
-    if (latency_ns == 0u) {
-        return;
-    }
-
-    if (g_srv.latency_count == 0u || latency_ns < g_srv.latency_min_ns) {
-        g_srv.latency_min_ns = latency_ns;
-    }
-    if (latency_ns > g_srv.latency_max_ns) {
-        g_srv.latency_max_ns = latency_ns;
-    }
-    g_srv.latency_sum_ns += latency_ns;
-    g_srv.latency_count++;
+    pulse_latency_note(&g_srv.latency, latency_ns);
 }
 
 /* Validate and take ownership of one submitted record. Returns an errno value.
@@ -534,12 +523,12 @@ static int pulse_accept_event(const void *data, size_t nbytes, pulse_client_ocb_
     }
 
     memcpy(&ev, data, sizeof ev);
-    if (ev.event_type == 0u || ev.event_type > PULSE_EVT_MAX) {
+    if (!pulse_event_valid(&ev)) {
         return EINVAL;
     }
 
     /* The label is a fixed-width field, not a string: never trust its tail. */
-    ev.label[PULSE_LABEL_MAX - 1u] = '\0';
+    pulse_label_terminate(ev.label, sizeof ev.label);
 
     /* Phase 2b bookkeeping: this connection is alive and streaming. If the
      * client says goodbye itself, its death is already accounted for. The OCB
@@ -575,7 +564,7 @@ static int pulse_accept_event(const void *data, size_t nbytes, pulse_client_ocb_
 
     g_srv.recent[g_srv.recent_head] = ev;
     g_srv.recent_seq[g_srv.recent_head] = ++g_srv.event_seq;
-    g_srv.recent_head = (g_srv.recent_head + 1u) % PULSE_RECENT_MAX;
+    g_srv.recent_head = pulse_ring_next(g_srv.recent_head, PULSE_RECENT_MAX);
     if (g_srv.recent_count < PULSE_RECENT_MAX) {
         g_srv.recent_count++;
     }
@@ -728,10 +717,10 @@ static void pulse_view_capture(pulse_view_t *view)
     pthread_mutex_lock(&g_lock);
     view->events_total = g_srv.events_total;
     memcpy(view->event_count, g_srv.event_count, sizeof view->event_count);
-    view->latency_count = g_srv.latency_count;
-    view->latency_min_ns = g_srv.latency_min_ns;
-    view->latency_max_ns = g_srv.latency_max_ns;
-    view->latency_sum_ns = g_srv.latency_sum_ns;
+    view->latency_count = g_srv.latency.count;
+    view->latency_min_ns = g_srv.latency.min_ns;
+    view->latency_max_ns = g_srv.latency.max_ns;
+    view->latency_sum_ns = g_srv.latency.sum_ns;
     view->clients = g_srv.clients;
     view->client_crash = g_srv.client_crash;
     view->last_crash_pid = g_srv.last_crash_pid;
@@ -1225,36 +1214,6 @@ static int pulse_http_read_request(int fd, pulse_http_request_t *req)
 
 /* ?key=value out of a query string. Values are used as single argv tokens, so
  * a caller can never smuggle a second option in through one parameter. */
-static int pulse_query_value(const char *query, const char *key, char *out, size_t len)
-{
-    size_t key_len = strlen(key);
-    const char *cursor = query;
-
-    if (len == 0u) {
-        return -1;
-    }
-
-    while (cursor != NULL && *cursor != '\0') {
-        if (strncmp(cursor, key, key_len) == 0 && cursor[key_len] == '=') {
-            const char *value = cursor + key_len + 1u;
-            const char *end = strchr(value, '&');
-            size_t n = (end != NULL) ? (size_t)(end - value) : strlen(value);
-
-            if (n >= len) {
-                n = len - 1u;
-            }
-            memcpy(out, value, n);
-            out[n] = '\0';
-            return 0;
-        }
-        cursor = strchr(cursor, '&');
-        if (cursor != NULL) {
-            cursor++;
-        }
-    }
-    return -1;
-}
-
 /* ---- bounded JSON writer ------------------------------------------------ */
 
 typedef struct pulse_json {
@@ -1305,45 +1264,13 @@ static void pulse_json_add(pulse_json_t *json, const char *fmt, ...)
 static void pulse_json_add_string(pulse_json_t *json, const char *text)
 {
     char escaped[PULSE_LABEL_MAX * 6u + 1u];
-    size_t used = 0u;
-    size_t i;
 
     if (text == NULL) {
         text = "";
     }
 
-    for (i = 0; text[i] != '\0' && used + 7u < sizeof escaped; i++) {
-        unsigned char ch = (unsigned char)text[i];
-
-        switch (ch) {
-        case '"':
-        case '\\':
-            escaped[used++] = '\\';
-            escaped[used++] = (char)ch;
-            break;
-        case '\n':
-            escaped[used++] = '\\';
-            escaped[used++] = 'n';
-            break;
-        case '\r':
-            escaped[used++] = '\\';
-            escaped[used++] = 'r';
-            break;
-        case '\t':
-            escaped[used++] = '\\';
-            escaped[used++] = 't';
-            break;
-        default:
-            if (ch < 0x20u) {
-                snprintf(escaped + used, sizeof escaped - used, "\\u%04x", (unsigned)ch);
-                used += 6u;
-            } else {
-                escaped[used++] = (char)ch;
-            }
-            break;
-        }
-    }
-    escaped[used] = '\0';
+    /* The escaping rules are pure and host-tested (pulse_json_escape). */
+    pulse_json_escape(escaped, sizeof escaped, text);
 
     pulse_json_add(json, "\"%s\"", escaped);
 }
@@ -2165,8 +2092,8 @@ static int pulse_self_test(void)
     } else {
         printf("  accounting: %llu event(s), latency min %llu ns, max %llu ns\n",
                (unsigned long long)g_srv.events_total,
-               (unsigned long long)g_srv.latency_min_ns,
-               (unsigned long long)g_srv.latency_max_ns);
+               (unsigned long long)g_srv.latency.min_ns,
+               (unsigned long long)g_srv.latency.max_ns);
     }
 
     failures += pulse_check_coiddeath();

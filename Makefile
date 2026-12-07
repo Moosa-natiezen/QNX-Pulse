@@ -139,7 +139,7 @@ endif
 # --- QNX environment gate (pure make syntax, no shell) ----------------------
 # Checked at parse time for build goals only, so `make clean` still works on a
 # machine without the SDK.
-BUILD_GOALS := $(filter-out clean,$(or $(MAKECMDGOALS),all))
+BUILD_GOALS := $(filter-out clean test,$(or $(MAKECMDGOALS),all))
 
 ifneq (,$(BUILD_GOALS))
 ifndef QNX_HOST
@@ -167,7 +167,7 @@ CHECK_TOOL   = where $(CC) >nul 2>&1 || (echo error: '$(CC)' is not in PATH - QN
 SHOW_BINARY  = where file >nul 2>&1 && file "$(TARGET)" || echo [INFO] 'file' is not in PATH - inspect with: $(OBJDUMP) -p "$(TARGET)"
 endif
 
-.PHONY: all clean check-env verify package
+.PHONY: all clean check-env verify package test
 all: check-env $(BINARIES)
 
 # $(info ...) prints without starting a shell, so the summary is byte-identical
@@ -283,3 +283,36 @@ endif
 
 clean:
 	@$(REMOVE_BUILD)
+
+# --- host-portable unit tests (no QNX toolchain) ---------------------------
+# `make test` compiles tests/test_pulse_core.c with the *host* compiler and runs
+# it. It needs no SDK, no qcc and no QNX headers: the test includes
+# include/pulse_core.h, the QNX-free half of the wire format. GitHub Actions
+# runs this exact target (.github/workflows/ci.yml), because a hosted runner
+# cannot install QNX SDP 8.0 or activate its licence.
+#
+# This is a logic check and never QNX evidence (AGENTS.md section 3): it proves
+# record validation, the latency arithmetic, ring indexing, JSON escaping and
+# query parsing, not that the resource manager or ClockCycles() work on QNX.
+# Those are covered only by docs/evidence/qnx-8.0.0-run.md.
+#
+# The recipe compiles on every invocation (test is .PHONY), so changing
+# HOST_CC/TEST_CFLAGS -- e.g. to add -fsanitize=address -- really rebuilds.
+TEST_BIN    ?= $(BUILD_DIR)/test_pulse_core
+TEST_SRC    ?= tests/test_pulse_core.c
+TEST_CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Werror -Iinclude
+
+ifeq ($(strip $(HOST_CC)),)
+test:
+	@echo "error: 'make test' needs a host C compiler (gcc/cc/clang); pass HOST_CC=/path/to/cc" >&2
+	@exit 1
+else
+test: $(TEST_SRC) include/pulse_core.h | $(BUILD_DIR)
+	$(HOST_CC) $(TEST_CFLAGS) $(TEST_SRC) -o $(TEST_BIN)
+	@echo "running: $(TEST_BIN)"
+ifeq ($(POSIX_SH),1)
+	@./$(TEST_BIN)
+else
+	@$(TEST_BIN)
+endif
+endif

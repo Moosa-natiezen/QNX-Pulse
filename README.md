@@ -360,6 +360,40 @@ alone: on Windows make runs Git for Windows' `/usr/bin/sh` whenever `sh.exe` is 
 and `if not exist ... mkdir`/`rmdir /s /q`/`where` for `cmd.exe`. `make package` works in
 both because `tar` is a single command line with the same arguments in either shell.
 
+### 6. Host-portable unit tests and CI (no QNX toolchain)
+
+Not every claim in this repository needs a QNX guest to be checked. The wire format and the
+deterministic logic around it live in `include/pulse_core.h`, which has no QNX dependency,
+so a plain host compiler can execute them:
+
+```bash
+make test          # -> build/test_pulse_core, exit 0 when every check passes
+# or directly:
+cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/test_pulse_core.c -o build/test_pulse_core
+```
+
+`tests/test_pulse_core.c` covers six areas: event framing and record validation (a client
+cannot index past `event_count[]`, and a label without a terminator is still handled as a
+bounded string), latency aggregation (`min`/`max`/`sum`/`count`/mean with zero-latency
+events excluded), `ClockCycles()` → nanoseconds conversion including its overflow split,
+latency rendering, recent-event ring wraparound, and JSON escaping plus strict `u32`/query
+parsing of untrusted request text.
+
+`make test` needs no SDK, no `qcc` and no QNX headers. `include/pulse_protocol.h` still
+holds the QNX-only surface (`<devctl.h>`, `__DIOT`/`__DIOF`) and the `#error` that rejects a
+host build of the product, so the split is enforced by the compiler, not by convention.
+
+**This is a logic check, not QNX evidence** (AGENTS.md section 3). The resource manager,
+the `/proc` walk, `ClockCycles()` timing and the HTTP/SSE cockpit stay QNX-only and are
+evidenced solely by the guest run in
+[`docs/evidence/qnx-8.0.0-run.md`](docs/evidence/qnx-8.0.0-run.md).
+
+`.github/workflows/ci.yml` runs exactly this target on every push and pull request to
+`main`, together with `cppcheck` over `src/` and `include/`, `shellcheck` over
+`scripts/*.sh`, and a Python syntax check of the build-time helpers. GitHub-hosted runners
+have no QNX SDP 8.0 and cannot activate the licence, so CI never claims to build or test
+the QNX binaries — only the host-portable half plus static analysis.
+
 ---
 
 ## Evidence (committed under `docs/evidence/`)
@@ -401,9 +435,11 @@ before a submission copy is handed to judges.
 
 ```
 AGENTS.md      agent guardrails + locked QNX-Pulse architecture (section 8)
-include/       pulse_protocol.h - shared /dev/pulse wire format
+include/       pulse_core.h (host-testable wire format) + pulse_protocol.h (QNX devctl surface)
 src/           pulsed.c (resmgr + /proc + HTTP/SSE), pulse_stress.c, hello_qnx.c
+tests/         test_pulse_core.c - host-portable unit tests (`make test`)
 scripts/       build + QEMU helpers (.sh and win/*.ps1 in sync) + Python build helpers
+.github/       ci.yml - offline static analysis + host unit tests (no QNX runner)
 cmake/         QNX toolchain files
 docs/          CODELAB.md (hands-on tutorial) + evidence/ (verified 8.0.0 run record)
 web/           index.html - cockpit, embedded into pulsed at build time
