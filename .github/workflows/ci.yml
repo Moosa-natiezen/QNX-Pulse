@@ -1,0 +1,112 @@
+# ---------------------------------------------------------------------------
+# CI for QNX-Pulse.
+#
+# HARD CONSTRAINT: a GitHub-hosted runner has no QNX SDP 8.0, no `qcc`, no
+# QNX headers and cannot activate a myQNX licence, so nothing here compiles or
+# runs the product for QNX. This workflow never pretends otherwise (AGENTS.md
+# section 2: a host build is not evidence of a QNX build).
+#
+# What it does verify on every push and pull request, fully offline:
+#
+#   static-analysis  cppcheck over src/ and include/ (warning, performance,
+#                    portability), shellcheck over scripts/*.sh, and a Python
+#                    syntax check of the build-time helpers
+#   unit-tests       `make test`: tests/test_pulse_core.c compiled with gcc and
+#                    executed, covering include/pulse_core.h -- the QNX-free
+#                    half of the wire format (record validation, latency
+#                    arithmetic, ring indexing, JSON escaping, query parsing)
+#
+# The QNX half (resmgr_attach, the /proc walk, ClockCycles timing, HTTP/SSE) is
+# verified only by a real guest run, recorded under docs/evidence/. To run that
+# yourself, see README "Step-by-Step Build & QEMU Run".
+# ---------------------------------------------------------------------------
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Read-only: this workflow never writes to the repository.
+permissions:
+  contents: read
+
+# A newer commit on the same ref makes an in-flight run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-analysis:
+    name: Static analysis (cppcheck, shellcheck, Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install analyzers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cppcheck shellcheck
+          cppcheck --version
+          shellcheck --version | head -n 2
+          python3 --version
+
+      # --suppress=missingIncludeSystem: the QNX SDK headers (sys/neutrino.h,
+      #   devctl.h, sys/syspage.h) do not exist on a Linux runner, so their
+      #   absence is expected, not a defect.
+      # --suppress=unknownMacro: __DIOT/__DIOF come from the missing QNX
+      #   <devctl.h>, so the devctl command encoding cannot be parsed here.
+      #   That encoding is QNX-only by construction and is never host-tested.
+      # Everything else is a hard failure: --error-exitcode=1.
+      - name: cppcheck (src, include)
+        run: |
+          cppcheck \
+            --enable=warning,performance,portability \
+            --std=c11 \
+            --error-exitcode=1 \
+            --inline-suppr \
+            --suppress=missingIncludeSystem \
+            --suppress=unknownMacro \
+            -Iinclude \
+            src include
+
+      - name: shellcheck (scripts)
+        run: shellcheck scripts/*.sh
+
+      - name: Python syntax (build-time helpers)
+        run: |
+          python3 -m py_compile scripts/gen_ui_asset.py scripts/package_payload.py
+          echo "py_compile: OK"
+
+      - name: Confirm the tree carries no build output or secrets
+        run: |
+          # AGENTS.md section 4: generated build output, VM images and licence
+          # material must never be tracked. Fail loudly rather than silently
+          # judging a PR that ships them.
+          if git ls-files | grep -E '(^|/)(build|out|output|bin|obj)/|\.(o|a|so|img|iso|qcow2|vmdk|raw|lic)$|(^|/)\.env$'; then
+            echo "::error::tracked build artifacts or secret-like files found"
+            exit 1
+          fi
+          echo "tracked tree: clean"
+
+  unit-tests:
+    name: Host-portable unit tests (gcc, no QNX)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Build and run the unit tests
+        run: make test
+
+      # The same test binary, built with the sanitizers, so an out-of-bounds
+      # write in the escaping/parsing paths fails the PR instead of passing
+      # silently. Not part of `make test` because the flags are compiler-specific.
+      - name: Re-run under ASan + UBSan
+        run: |
+          make test \
+            HOST_CC="gcc -fsanitize=address,undefined -fno-omit-frame-pointer -g"

@@ -139,24 +139,9 @@ static uint8_t pulse_my_priority(void)
     return (uint8_t)sp.sched_priority;
 }
 
-static int pulse_parse_u32(const char *text, uint32_t *out)
-{
-    char *end = NULL;
-    unsigned long value;
-
-    if (text == NULL || *text == '\0') {
-        return -1;
-    }
-
-    errno = 0;
-    value = strtoul(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value > 0xffffffffUL) {
-        return -1;
-    }
-
-    *out = (uint32_t)value;
-    return 0;
-}
+/* pulse_parse_u32() itself lives in pulse_core.h: it is pure, so the strict
+ * "reject junk / negative / >32-bit" behaviour is unit-tested on the host
+ * instead of only being exercised by typing bad flags on QNX. */
 
 /* Submit one record to /dev/pulse. */
 static int pulse_emit(int fd, uint16_t event_type, uint64_t latency_ns, const char *label)

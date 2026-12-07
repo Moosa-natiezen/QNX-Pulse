@@ -141,8 +141,7 @@ _qe_main() {
     # Source in the current shell so the exports reach the caller when sourced.
     _qe_info "sourcing $env_script"
     # shellcheck disable=SC1090
-    . "$env_script"
-    if [ $? -ne 0 ]; then
+    if ! . "$env_script"; then
         _qe_fail "sourcing $env_script failed (see output above)"
         return 2
     fi
@@ -169,9 +168,11 @@ _qe_main() {
     else
         _qe_warn "QNX_SDP_VERSION is unset (harmless, but version 8.0 cannot be confirmed from the environment)"
     fi
-    [ -d "${QNX_TARGET:-/nonexistent}/x86_64" ] \
-        && _qe_ok "x86_64 target libraries present: $QNX_TARGET/x86_64" \
-        || _qe_warn "no $QNX_TARGET/x86_64 directory — x86_64 support may be missing from this SDP install"
+    if [ -d "${QNX_TARGET:-/nonexistent}/x86_64" ]; then
+        _qe_ok "x86_64 target libraries present: $QNX_TARGET/x86_64"
+    else
+        _qe_warn "no $QNX_TARGET/x86_64 directory — x86_64 support may be missing from this SDP install"
+    fi
 
     # --- cross-compiler -----------------------------------------------------
     if command -v qcc >/dev/null 2>&1; then
@@ -237,7 +238,7 @@ _qe_main() {
         printf '== READY: QNX SDP 8.0 cross-build environment verified ==\n'
         printf '   build with: cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/qnx-x86_64.cmake && cmake --build build\n'
         printf '           or: make\n'
-        printf '   run with:   ./scripts/run-qemu.sh --image "$QNX_IMAGE_PATH"\n'
+        printf '   run with:   ./scripts/run-qemu.sh --image "%s"\n' "\$QNX_IMAGE_PATH"
     else
         printf '== NOT READY: see the [FAIL] lines above ==\n'
     fi

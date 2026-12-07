@@ -216,7 +216,7 @@ printf '   ram   : %s   cpus: %s   cpu: %s   headless: %s\n' "$QNX_RAM" "$QNX_CP
 printf '   ssh   : ssh -p %s root@localhost\n' "$QNX_SSH_PORT"
 printf '   app   : http://localhost:%s/\n' "$QNX_APP_PORT"
 if [ -n "$PAYLOAD_DRIVE" ]; then
-    printf '   payload: %s (guest /dev/hd1)\n' "${PAYLOAD_DRIVE#$REPO_ROOT/}"
+    printf '   payload: %s (guest /dev/hd1)\n' "${PAYLOAD_DRIVE#"$REPO_ROOT"/}"
 fi
 printf '   quit  : Ctrl-A then X\n\n'
 
