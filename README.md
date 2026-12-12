@@ -6,8 +6,9 @@
 > See [Verified QNX 8.0 results](#verified-qnx-80-results) and [`docs/evidence/`](docs/evidence/).
 > Anything not run on QNX is still labelled **UNVERIFIED**.
 
-**New here?** [**Hands-on codelab ->**](docs/CODELAB.md) · [Quick start](#quick-start) ·
-[Demo video](#demo-video) (under 3 minutes)
+**New here?** [**Watch the 3-minute demo ->**](https://youtu.be/3hpxPWLWUgs) ·
+[**Hands-on codelab ->**](docs/CODELAB.md) · [Quick start](#quick-start) ·
+[Demo video notes](#demo-video)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -22,7 +23,7 @@
 | **Build** | `source "$QNX_SDP_DIR/qnxsdp-env.sh" && make && make package` |
 | **Run** | `./scripts/run-qemu.sh`, then in the guest: `tar -xf /dev/hd1 -C /data/home/root && /data/home/root/pulsed &` |
 | **Cockpit** | <http://127.0.0.1:8080/> (port 8000 belongs to `qconn`) |
-| **Demo video** | `<https://youtu.be/VIDEO_ID>` — under 3 minutes, script in [Demo video](#demo-video) |
+| **Demo video** | [**Watch on YouTube ->**](https://youtu.be/3hpxPWLWUgs) — under 3 minutes, script in [Demo video](#demo-video) |
 
 ---
 
@@ -418,7 +419,7 @@ before a submission copy is handed to judges.
 
 ## Demo Video
 
-- **Video:** `<https://youtu.be/VIDEO_ID>` — **placeholder, replace before submission**
+- **Video:** [https://youtu.be/3hpxPWLWUgs](https://youtu.be/3hpxPWLWUgs) — **under 3:00**
 - **Length:** `< 3:00`
 - **Script — the five things the video must show, in order:**
   1. `pulsed --self-test` on the guest: `/proc`, `ClockCycles` and the pulse round trip all OK.
